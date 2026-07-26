@@ -73,7 +73,7 @@ B2 = zeros(7,2); B2(1,1)=(1/6)*dt^3; B2(2,2)=(1/6)*dt^3; B2(3,1)=0.5*dt^2; B2(4,
 Q2 = B2 * (5.0^2 * eye(2)) * B2';
 
 % Model 3: EKF Process Noise
-Q3 = diag([0.1, 0.1, 1.0, 1.0, 0, 0, 0.1]); 
+Q3 = diag([0.2, 0.2, 1.0, 1.0, 5, 5, 1.0]); 
 
 % Measurement Setup
 C = [1 0 0 0 0 0 0; 0 1 0 0 0 0 0];
@@ -92,7 +92,7 @@ TPM = TPM ./ sum(TPM, 2); % Normalize valid rows
 % Initial States
 x1 = [measurements(1,1); measurements(2,1); 0; 0; 0; 0; 0];
 x2 = x1; x3 = x1;
-P1 = diag([10 10 100 100 1000 1000 100]);
+P1 = diag([5 5 25 25 100 100 25]);
 P2 = P1; P3 = P1;
 
 x_est = zeros(7, len);
