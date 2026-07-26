@@ -14,6 +14,7 @@ y_true = zeros(1, len);
 vx = 0; vy = 0; % Start at rest
 theta = pi/4;   % Launch angle
 v = 0; 
+
 for i = 2:len
     t = t_sim(i);
     
@@ -21,20 +22,16 @@ for i = 2:len
     if t <= 10
         omega = 0;
         v = v + (20 + 10*t)*dt; 
-        
     % Phase 2: 10-20s (Coasting straight line)
     elseif t > 10 && t <= 20
         omega = 0;
-        
     % Phase 3: 20-30s (Intercept Maneuver - turn keeps getting sharper)
     elseif t > 20 && t <= 30
         omega = deg2rad(10 + t);
-        
     % Phase 4: 30-40s (Snap-back Evasion - opposite turn, gets sharper)
     elseif t > 30 && t <= 40
         omega = deg2rad(10 - t);
-        
-    % Phase 5: 40-60s (Terminal Weaving - Sine wave of turn rate one in four seconds)
+    % Phase 5: 40-60s (Terminal Weaving - Sine wave of turn rate)
     else
         omega = deg2rad(20 * sin(2*pi*0.25*t)); 
     end
@@ -48,132 +45,136 @@ for i = 2:len
 end
 data_true.t = t_sim; data_true.x = x_true; data_true.y = y_true;
 
-%% Add radar noise, for loop
-measurements = [data_true.x; data_true.y] + q_meas*randn(2, len); 
+%% 2. MONTE CARLO SETUP
+seed_list = [4, 9, 15, 17, 33, 47, 69, 74, 94, 96, 103, 225, 404, 500, 6969, 8008];
+num_seeds = length(seed_list);
 
-%% 2. CTRA EKF DEFINITIONS
-% State Vector: [x, y, v, theta, omega, a]'
-x_ekf = [measurements(1,1); measurements(2,1); 50; pi/4; 0; 0];  
-P_ekf = diag([5, 5, 25, 5, 25, 100]); 
+% Pre-allocate storage for statistical aggregation
+err_all = zeros(num_seeds, len);
+a_est_all = zeros(num_seeds, len);
+omega_est_all = zeros(num_seeds, len);
+x_est_all = zeros(num_seeds, len);
+y_est_all = zeros(num_seeds, len);
 
-% Process Noise (Targeted heavily at the highest derivatives)
-Q_ekf = diag([0.2, 0.2, 1.0, 0.2, 1.0, 5.0]); 
+disp('Starting CTRA Monte Carlo Simulation...');
 
-H_ekf = [1 0 0 0 0 0; 
-         0 1 0 0 0 0]; % We only measure X and Y
-         
-R_ekf = q_meas^2 * eye(2);
-
-x_est_ekf = zeros(6, len);
-
-%% 3. THE CTRA EKF LOOP
-for k = 2:len
-    y = measurements(:,k);
+for iter = 1:num_seeds
+    fprintf('Running seed %d of %d...\n', iter, num_seeds);
+    rng(seed_list(iter));
+    measurements = [data_true.x; data_true.y] + q_meas*randn(2, len); 
     
-    % Extract current states for readability
-    pos_x = x_ekf(1); pos_y = x_ekf(2); 
-    v_k = x_ekf(3); theta_k = x_ekf(4); 
-    omega = x_ekf(5); a = x_ekf(6);
+    % CTRA EKF DEFINITIONS[cite: 1]
+    x_state = [measurements(1,1); measurements(2,1); 50; pi/4; 0; 0];  
+    P = diag([5, 5, 25, 5, 25, 100]); 
+    Q = diag([0.2, 0.2, 1.0, 0.2, 1.0, 5.0]); 
+    H = [1 0 0 0 0 0; 0 1 0 0 0 0];
+    R = q_meas^2 * eye(2);
     
-    theta_new = theta_k + omega*dt;
+    x_history = zeros(6, len);
     
-    % =======================================================
-    % 1. The Non-Linear State Prediction & Calculus Nightmare
-    % =======================================================
-    F = eye(6);
-    
-    if abs(omega) > 1e-4
-        % --- CTRA Non-Linear Prediction ---
-        x_pred = pos_x + ((v_k + a*dt)/omega)*sin(theta_new) - (v_k/omega)*sin(theta_k) + (a/(omega^2))*(cos(theta_new) - cos(theta_k));
-        y_pred = pos_y - ((v_k + a*dt)/omega)*cos(theta_new) + (v_k/omega)*cos(theta_k) + (a/(omega^2))*(sin(theta_new) - sin(theta_k));
+    % THE CTRA EKF LOOP[cite: 1]
+    for k = 2:len
+        y = measurements(:,k);
+        pos_x = x_state(1); pos_y = x_state(2); 
+        v = x_state(3); 
+        theta = x_state(4); 
+        omega = x_state(5); 
+        a = x_state(6);
         
-        % --- The Massive CTRA Jacobian Matrix (F) ---
+        theta_new = theta + omega*dt;
+        F = eye(6);
         
-        % dx/dv
-        F(1,3) = (sin(theta_new) - sin(theta_k)) / omega;
-        % dx/dtheta
-        F(1,4) = ((v_k + a*dt)/omega)*cos(theta_new) - (v_k/omega)*cos(theta_k) - (a/(omega^2))*(sin(theta_new) - sin(theta_k));
-        % dx/domega
-        df1_dw = (omega*dt*cos(theta_new) - (sin(theta_new) - sin(theta_k))) / (omega^2);
-        df2_dw = (dt^2*cos(theta_new))/omega - (2*dt*sin(theta_new))/(omega^2) - (2*(cos(theta_new) - cos(theta_k)))/(omega^3);
-        F(1,5) = v_k * df1_dw + a * df2_dw;
-        % dx/da
-        F(1,6) = (dt*sin(theta_new))/omega + (cos(theta_new) - cos(theta_k))/(omega^2);
-
-        % dy/dv
-        F(2,3) = -(cos(theta_new) - cos(theta_k)) / omega;
-        % dy/dtheta
-        F(2,4) = ((v_k + a*dt)/omega)*sin(theta_new) - (v_k/omega)*sin(theta_k) + (a/(omega^2))*(cos(theta_new) - cos(theta_k));
-        % dy/domega
-        dg1_dw = (omega*dt*sin(theta_new) + (cos(theta_new) - cos(theta_k))) / (omega^2);
-        dg2_dw = (dt^2*sin(theta_new))/omega + (2*dt*cos(theta_new))/(omega^2) - (2*(sin(theta_new) - sin(theta_k)))/(omega^3);
-        F(2,5) = v_k * dg1_dw + a * dg2_dw;
-        % dy/da
-        F(2,6) = -(dt*cos(theta_new))/omega + (sin(theta_new) - sin(theta_k))/(omega^2);
+        if abs(omega) > 1e-4
+            x_pred = pos_x + ((v + a*dt)/omega)*sin(theta_new) - (v/omega)*sin(theta) + (a/(omega^2))*(cos(theta_new) - cos(theta));
+            y_pred = pos_y - ((v + a*dt)/omega)*cos(theta_new) + (v/omega)*cos(theta) + (a/(omega^2))*(sin(theta_new) - sin(theta));
+            
+            F(1,3) = (sin(theta_new) - sin(theta)) / omega;
+            F(1,4) = ((v + a*dt)/omega)*cos(theta_new) - (v/omega)*cos(theta) - (a/(omega^2))*(sin(theta_new) - sin(theta));
+            df1_dw = (omega*dt*cos(theta_new) - (sin(theta_new) - sin(theta))) / (omega^2);
+            df2_dw = (dt^2*cos(theta_new))/omega - (2*dt*sin(theta_new))/(omega^2) - (2*(cos(theta_new) - cos(theta)))/(omega^3);
+            F(1,5) = v * df1_dw + a * df2_dw;
+            F(1,6) = (dt*sin(theta_new))/omega + (cos(theta_new) - cos(theta))/(omega^2);
+            F(2,3) = -(cos(theta_new) - cos(theta)) / omega;
+            F(2,4) = ((v + a*dt)/omega)*sin(theta_new) - (v/omega)*sin(theta) + (a/(omega^2))*(cos(theta_new) - cos(theta));
+            dg1_dw = (omega*dt*sin(theta_new) + (cos(theta_new) - cos(theta))) / (omega^2);
+            dg2_dw = (dt^2*sin(theta_new))/omega + (2*dt*cos(theta_new))/(omega^2) - (2*(sin(theta_new) - sin(theta)))/(omega^3);
+            F(2,5) = v * dg1_dw + a * dg2_dw;
+            F(2,6) = -(dt*cos(theta_new))/omega + (sin(theta_new) - sin(theta))/(omega^2);
+            F(3,6) = dt;
+            F(4,5) = dt;
+        else
+            x_pred = pos_x + v*dt*cos(theta) + 0.5*a*dt^2*cos(theta);
+            y_pred = pos_y + v*dt*sin(theta) + 0.5*a*dt^2*sin(theta);
+            
+            F(1,3) = dt*cos(theta);
+            F(1,4) = -(v*dt + 0.5*a*dt^2)*sin(theta);
+            F(1,5) = -0.5 * v * dt^2 * sin(theta); 
+            F(1,6) = 0.5*dt^2*cos(theta);
+            F(2,3) = dt*sin(theta);
+            F(2,4) = (v*dt + 0.5*a*dt^2)*cos(theta);
+            F(2,5) = 0.5 * v * dt^2 * cos(theta);  
+            F(2,6) = 0.5*dt^2*sin(theta);
+            F(3,6) = dt;
+            F(4,5) = dt;
+        end
         
-        % dv/da and dtheta/domega
-        F(3,6) = dt;
-        F(4,5) = dt;
+        state_pred = [x_pred; y_pred; v + a*dt; theta_new; omega; a];
         
-    else
-        % Fallback for straight line (omega near zero)
-        x_pred = pos_x + v_k*dt*cos(theta_k) + 0.5*a*dt^2*cos(theta_k);
-        y_pred = pos_y + v_k*dt*sin(theta_k) + 0.5*a*dt^2*sin(theta_k);
+        P_pred = F * P * F' + Q;
+        z = y - H * state_pred;
+        S = H * P_pred * H' + R;
+        K = P_pred * H' / S;
         
-        F(1,3) = dt*cos(theta_k);
-        F(1,4) = -(v_k*dt + 0.5*a*dt^2)*sin(theta_k);
-        F(1,5) = -0.5 * v_k * dt^2 * sin(theta_k); % L'Hopital limit for dx/dw
-        F(1,6) = 0.5*dt^2*cos(theta_k);
+        x_state = state_pred + K * z;
+        P = (eye(6) - K * H) * P_pred;
         
-        F(2,3) = dt*sin(theta_k);
-        F(2,4) = (v_k*dt + 0.5*a*dt^2)*cos(theta_k);
-        F(2,5) = 0.5 * v_k * dt^2 * cos(theta_k);  % L'Hopital limit for dy/dw
-        F(2,6) = 0.5*dt^2*sin(theta_k);
-        
-        F(3,6) = dt;
-        F(4,5) = dt;
+        x_history(:,k) = x_state;
     end
     
-    % Final predicted state
-    x_ekf_pred = [x_pred; y_pred; v_k + a*dt; theta_new; omega; a];
-    
-    % =======================================================
-    % 2. Standard Update Math
-    % =======================================================
-    P_ekf_pred = F * P_ekf * F' + Q_ekf;
-    
-    z_ekf = y - H_ekf * x_ekf_pred;
-    S_ekf = H_ekf * P_ekf_pred * H_ekf' + R_ekf;
-    K_ekf = P_ekf_pred * H_ekf' / S_ekf;
-    
-    x_ekf = x_ekf_pred + K_ekf * z_ekf;
-    P_ekf = (eye(6) - K_ekf * H_ekf) * P_ekf_pred;
-    
-    x_est_ekf(:,k) = x_ekf;
+    % Store the results of this iteration
+    err_all(iter, :) = sqrt((data_true.x - x_history(1,:)).^2 + (data_true.y - x_history(2,:)).^2);
+    x_est_all(iter, :) = x_history(1,:);
+    y_est_all(iter, :) = x_history(2,:);
+    a_est_all(iter, :) = x_history(6,:);
+    omega_est_all(iter, :) = rad2deg(x_history(5,:));
 end
+disp('Simulation Complete. Generating statistical plots...');
+
+%% 3. STATISTICAL AGGREGATION
+err_rms = sqrt(mean(err_all.^2, 1));
+err_std = std(err_all, 0, 1);
+
+a_mean = mean(a_est_all, 1);
+a_std = std(a_est_all, 0, 1);
+
+omega_mean = mean(omega_est_all, 1);
+omega_std = std(omega_est_all, 0, 1);
+
+t_fill = [data_true.t, fliplr(data_true.t)];
 
 %% 4. VISUALIZATION
-% Calculate Tracking Error
-err_ekf = sqrt((data_true.x - x_est_ekf(1,:)).^2 + (data_true.y - x_est_ekf(2,:)).^2);
-
-figure('Name', 'The Standalone CTRA EKF', 'Position', [100, 100, 1200, 500]);
+figure('Name', 'CTRA Monte Carlo: Tracking & Error', 'Position', [100, 100, 1200, 500]);
 subplot(1,2,1);
 plot(data_true.x, data_true.y, 'k-', 'LineWidth', 2); hold on;
-plot(measurements(1,1:10:end), measurements(2,1:10:end), 'r.', 'MarkerSize', 4); 
-plot(x_est_ekf(1,:), x_est_ekf(2,:), 'b-', 'LineWidth', 1.5);
-legend('True Flight Path', 'Radar Blips', 'CTRA EKF Track');
-title('60s Multi-Phase Missile Track'); axis equal; grid on;
+for iter = 1:num_seeds
+    plot(x_est_all(iter,:), y_est_all(iter,:), 'b-', 'LineWidth', 0.5, 'Color', [0 0 1 0.3]);
+end
+legend('True Flight Path', 'EKF Iterations');
+title('Overlay of 10 Monte Carlo Tracks'); axis equal; grid on;
 
 subplot(1,2,2);
-plot(data_true.t, err_ekf, 'b', 'LineWidth', 1.5);
-title('Tracking Error Profile'); xlabel('Time (s)'); ylabel('Error (m)'); grid on;
+fill(t_fill, [err_rms + err_std, fliplr(max(0, err_rms - err_std))], 'b', 'FaceAlpha', 0.2, 'EdgeColor', 'none'); hold on;
+plot(data_true.t, err_rms, 'b-', 'LineWidth', 2);
+legend('\pm 1 Std Dev', 'RMS Error');
+title('Statistical Tracking Error Profile'); xlabel('Time (s)'); ylabel('Error (m)'); grid on;
 
-figure('Name', 'EKF Internal Physics Diagnostics', 'Position', [150, 150, 1200, 500]);
+figure('Name', 'CTRA Monte Carlo: Physics Diagnostics', 'Position', [150, 150, 1200, 500]);
 subplot(2,1,1);
-plot(data_true.t, x_est_ekf(6,:), 'm', 'LineWidth', 1.5);
+fill(t_fill, [a_mean + a_std, fliplr(a_mean - a_std)], 'm', 'FaceAlpha', 0.2, 'EdgeColor', 'none'); hold on;
+plot(data_true.t, a_mean, 'm-', 'LineWidth', 2);
 title('Estimated Linear Acceleration (a)'); xlabel('Time (s)'); ylabel('m/s^2'); grid on;
 
 subplot(2,1,2);
-plot(data_true.t, rad2deg(x_est_ekf(5,:)), 'g', 'LineWidth', 1.5);
+fill(t_fill, [omega_mean + omega_std, fliplr(omega_mean - omega_std)], 'g', 'FaceAlpha', 0.2, 'EdgeColor', 'none'); hold on;
+plot(data_true.t, omega_mean, 'g-', 'LineWidth', 2);
 title('Estimated Turn Rate (\omega)'); xlabel('Time (s)'); ylabel('deg/s'); grid on;
-
