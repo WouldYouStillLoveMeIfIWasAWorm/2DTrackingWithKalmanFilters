@@ -4,7 +4,7 @@ close all;
 
 %% 0. Simulation Toggles
 dt = 1e-2;
-q_meas = 1.0; % High radar noise for a realistic missile track
+q_meas = 0.196; % Try 0.196 and see the magic
 
 %% 1. 60-Second A2A Missile Simulator
 t_sim = 0:dt:60;
@@ -14,24 +14,33 @@ y_true = zeros(1, len);
 vx = 0; vy = 0; % Start at rest
 theta = pi/4;   % Launch angle
 v = 0; 
+a_true = zeros(1, len);
 
 for i = 2:len
     t = t_sim(i);
     
-    % Phase 1: 0-10s (Boost Phase - non-linear acceleration)
-    if t <= 10
+    % Phase 1: 0-5s (Increasing acceleration phase to test limits of CTRA model)
+    if t <= 5
+        omega = 0; 
+        a_true(i) = a_true(i-1) + 20*dt;
+        v = v + (a_true(i))*dt; 
+    % Phase 2: 5-10s (Constant acceleration phase)
+    elseif t > 5 && t <= 10
+        a_true(i) = a_true(i-1);
+        v = v + (a_true(i))*dt;
         omega = 0;
-        v = v + (20 + 10*t)*dt; 
-    % Phase 2: 10-20s (Coasting straight line)
-    elseif t > 10 && t <= 20
+    % Phase 3: 10-15s (Decreasing acceleration phase)
+    elseif t > 10 && t <= 15
+        a_true(i) = a_true(i-1) - 20*dt;
+        v = v + (a_true(i))*dt;
         omega = 0;
-    % Phase 3: 20-30s (Intercept Maneuver - turn keeps getting sharper)
-    elseif t > 20 && t <= 30
+    % Phase 4: 15-30s (Intercept Maneuver - turn keeps getting sharper)
+    elseif t > 15 && t <= 30
         omega = deg2rad(10 + t);
-    % Phase 4: 30-40s (Snap-back Evasion - opposite turn, gets sharper)
-    elseif t > 30 && t <= 40
+    % Phase 5: 30-45s (Snap-back Evasion - opposite turn, gets sharper)
+    elseif t > 30 && t <= 45
         omega = deg2rad(10 - t);
-    % Phase 5: 40-60s (Terminal Weaving - Sine wave of turn rate)
+    % Phase 6: 45-60s (Terminal Weaving - Sine wave of turn rate)
     else
         omega = deg2rad(20 * sin(2*pi*0.25*t)); 
     end
@@ -64,9 +73,9 @@ for iter = 1:num_seeds
     measurements = [data_true.x; data_true.y] + q_meas*randn(2, len); 
     
     % CTRA EKF DEFINITIONS[cite: 1]
-    x_state = [measurements(1,1); measurements(2,1); 50; pi/4; 0; 0];  
-    P = diag([5, 5, 25, 5, 25, 100]); 
-    Q = diag([0.2, 0.2, 1.0, 0.2, 1.0, 5.0]); 
+    x_state = [measurements(1,1); measurements(2,1); 0; pi/4; 0; 0];  
+    P = diag([5, 5, 10, 5, 10, 20]); 
+    Q = diag([0.2, 0.2, 0.4, 0.2, 0.4, 0.8]); 
     H = [1 0 0 0 0 0; 0 1 0 0 0 0];
     R = q_meas^2 * eye(2);
     
@@ -172,6 +181,8 @@ figure('Name', 'CTRA Monte Carlo: Physics Diagnostics', 'Position', [150, 150, 1
 subplot(2,1,1);
 fill(t_fill, [a_mean + a_std, fliplr(a_mean - a_std)], 'm', 'FaceAlpha', 0.2, 'EdgeColor', 'none'); hold on;
 plot(data_true.t, a_mean, 'm-', 'LineWidth', 2);
+hold on;
+plot(data_true.t, a_true, 'k-', 'LineWidth', 2);
 title('Estimated Linear Acceleration (a)'); xlabel('Time (s)'); ylabel('m/s^2'); grid on;
 
 subplot(2,1,2);

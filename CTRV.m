@@ -4,44 +4,48 @@ close all;
 
 %% 0. Simulation Toggles
 dt = 1e-2;
-q_meas = 1.0; % High radar noise for a realistic missile track
+q_meas = 0.324; % Try 0.323, it suddenly gets fixed
 
 %% 1. 60-Second A2A Missile Simulator
 t_sim = 0:dt:60;
 len = length(t_sim);
 x_true = zeros(1, len);
 y_true = zeros(1, len);
-vx = 0; vy = 0; % Start at rest
+vx_true = 0; vy_true = 0; % Start at rest
 theta = pi/4;   % Launch angle
-v = 0; 
+v_true = zeros(1, len); 
 
 for i = 2:len
     t = t_sim(i);
     
-    % Phase 1: 0-10s (Boost Phase - non-linear acceleration)
+    % Phase 1: 0-10s (Boost Phase - constant acceleration to test the limits of CTRV model)
     if t <= 10
         omega = 0;
-        v = v + (20 + 10*t)*dt; 
+        v_true(i) = v_true(i-1) + 10*dt; 
     % Phase 2: 10-20s (Coasting straight line)
     elseif t > 10 && t <= 20
         omega = 0;
+        v_true(i) = v_true(i-1);
     % Phase 3: 20-30s (Intercept Maneuver - turn keeps getting sharper)
     elseif t > 20 && t <= 30
         omega = deg2rad(10 + t);
+        v_true(i) = v_true(i-1);
     % Phase 4: 30-40s (Snap-back Evasion - opposite turn, gets sharper)
     elseif t > 30 && t <= 40
         omega = deg2rad(10 - t);
+        v_true(i) = v_true(i-1);
     % Phase 5: 40-60s (Terminal Weaving - Sine wave of turn rate one in four seconds)
     else
         omega = deg2rad(20 * sin(2*pi*0.25*t)); 
+        v_true(i) = v_true(i-1);
     end
     
     % Integration
     theta = theta + omega*dt;
-    vx = v*cos(theta);
-    vy = v*sin(theta);
-    x_true(i) = x_true(i-1) + vx*dt;
-    y_true(i) = y_true(i-1) + vy*dt;
+    vx_true = v_true(i)*cos(theta);
+    vy_true = v_true(i)*sin(theta);
+    x_true(i) = x_true(i-1) + vx_true*dt;
+    y_true(i) = y_true(i-1) + vy_true*dt;
 end
 data_true.t = t_sim; data_true.x = x_true; data_true.y = y_true;
 
@@ -64,10 +68,10 @@ for iter = 1:num_seeds
     measurements = [data_true.x; data_true.y] + q_meas*randn(2, len); 
     
     % CTRV EKF DEFINITIONS[cite: 2]
-    x_state = [measurements(1,1); measurements(2,1); 50; pi/4; 0];  
-    P = diag([5, 5, 25, 5, 25]); 
-    Q = diag([0.2, 0.2, 1.0, 0.2, 1.0]);
-    H = [1 0 0 0 0; 0 1 0 0 0]; 
+    x_state = [measurements(1,1); measurements(2,1); 0; pi/4; 0];  
+    P = diag([5, 5, 10, 5, 10]); 
+    Q = diag([0.2, 0.2, 0.4, 0.2, 0.4]); 
+    H = [1 0 0 0 0; 0 1 0 0 0];
     R = q_meas^2 * eye(2);
     
     x_history = zeros(5, len);
@@ -161,6 +165,8 @@ figure('Name', 'CTRV Monte Carlo: Physics Diagnostics', 'Position', [150, 150, 1
 subplot(2,1,1);
 fill(t_fill, [v_mean + v_std, fliplr(v_mean - v_std)], 'm', 'FaceAlpha', 0.2, 'EdgeColor', 'none'); hold on;
 plot(data_true.t, v_mean, 'm-', 'LineWidth', 2);
+hold on;
+plot(data_true.t, v_true, 'k-', 'LineWidth', 2);
 title('Estimated Linear Velocity (v)'); xlabel('Time (s)'); ylabel('m/s'); grid on;
 
 subplot(2,1,2);
