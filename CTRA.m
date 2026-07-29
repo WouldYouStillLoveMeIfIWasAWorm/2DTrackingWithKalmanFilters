@@ -72,7 +72,7 @@ for iter = 1:num_seeds
     rng(seed_list(iter));
     measurements = [data_true.x; data_true.y] + q_meas*randn(2, len); 
     
-    % CTRA EKF DEFINITIONS[cite: 1]
+    % CTRA EKF DEFINITIONS
     x_state = [measurements(1,1); measurements(2,1); 0; pi/4; 0; 0];  
     P = diag([5, 5, 10, 5, 10, 20]); 
     Q = diag([0.2, 0.2, 0.4, 0.2, 0.4, 0.8]); 
@@ -81,7 +81,7 @@ for iter = 1:num_seeds
     
     x_history = zeros(6, len);
     
-    % THE CTRA EKF LOOP[cite: 1]
+    % THE CTRA EKF LOOP
     for k = 2:len
         y = measurements(:,k);
         pos_x = x_state(1); pos_y = x_state(2); 
