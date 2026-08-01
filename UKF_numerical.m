@@ -3,7 +3,7 @@ clear;
 close all;
 
 %% 0. Simulation Toggles
-dt = 1;
+dt = 1e-2;
 q_meas = 1.0; 
 
 %% 1. RK4 Physics Engine Definition
