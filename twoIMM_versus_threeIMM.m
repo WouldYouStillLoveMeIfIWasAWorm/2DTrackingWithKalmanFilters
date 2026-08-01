@@ -38,6 +38,7 @@ P1_2m = diag([1 1 10 10 100 100]);
 P2_2m = P1_2m;
 
 x_est_2m = zeros(6, len);
+prob_history_2m = zeros(2, len);
 
 %% 2. 3-MODEL IMM DEFINITIONS (8 States: Pos, Vel, Acc, Jerk)
 % Constant Velocity (CV) - 3M
@@ -68,7 +69,6 @@ P2_3m = P1_3m; P3_3m = P1_3m;
 
 x_est_3m = zeros(8, len);
 prob_history_3m = zeros(3, len);
-prob_history_2m = zeros(2, len);
 
 %% 3. THE SHOWDOWN LOOP
 for k = 2:len
