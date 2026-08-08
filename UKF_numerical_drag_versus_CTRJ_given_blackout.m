@@ -3,10 +3,10 @@ clear;
 close all;
 
 %% 0. Simulation Toggles
-dt = 1e-2;  
-q_pos = 0.2;   
-q_vel = 0.3;   
-q_theta = 0.02; 
+dt = 1e-1;  
+q_pos = 1.0;   
+q_vel = 1.0;   
+q_theta = 0.05; 
 q_mat = diag([q_pos, q_pos, q_vel, q_theta]);
 
 tau_engine = 1.5; 
@@ -25,6 +25,14 @@ calc_dX = @(X) [X(3)*cos(X(4));
                 0;               
                 0];  
 
+calc_dX_blind = @(X) [X(3)*cos(X(4));  
+                X(3)*sin(X(4));  
+                X(6) - k_p*X(3)*abs(X(3)) - k_i*(X(5)^2)*(X(3)*abs(X(3))); 
+                X(5);            
+                X(7);            
+                0;               
+                -X(7)/(3*tau_stick)]; 
+
 %% 2. 60-Second SU-35 Dogfight Simulator
 t_sim = 0:dt:60; 
 len = length(t_sim);
@@ -39,7 +47,7 @@ data_true.thrust = zeros(1, len);
 data_true.accel = zeros(1, len); 
 data_true.jerk = zeros(1, len); 
 
-X_true = [0; 0; 200; pi/4; 0; 20; 0];
+X_true = [0; 0; 200; pi/4; 0; 30; 0];
 
 for i = 1:len
     t = t_sim(i);
@@ -62,6 +70,9 @@ for i = 1:len
         T_cmd = 30; alpha_cmd = 0; 
     end
     
+    if t <= 15
+       X_true(6) = T_cmd; 
+    end
     X_true(6) = X_true(6) + (T_cmd - X_true(6)) * (1 - exp(-dt/tau_engine));
     X_true(7) = X_true(7) + (alpha_cmd - X_true(7)) * (1 - exp(-dt/tau_stick));
     
@@ -196,10 +207,17 @@ for iter = 1:num_seeds
             
             for i = 1:(2*L + 1)
                 X_i = sig_num(:,i);
-                k1 = calc_dX(X_i); 
-                k2 = calc_dX(X_i + 0.5*dt*k1);
-                k3 = calc_dX(X_i + 0.5*dt*k2); 
-                k4 = calc_dX(X_i + dt*k3);
+                if is_blackout
+                    k1 = calc_dX_blind(X_i); 
+                    k2 = calc_dX_blind(X_i + 0.5*dt*k1);
+                    k3 = calc_dX_blind(X_i + 0.5*dt*k2); 
+                    k4 = calc_dX_blind(X_i + dt*k3);
+                else 
+                    k1 = calc_dX(X_i); 
+                    k2 = calc_dX(X_i + 0.5*dt*k1);
+                    k3 = calc_dX(X_i + 0.5*dt*k2); 
+                    k4 = calc_dX(X_i + dt*k3);
+                end
                 sig_pred_num(:,i) = X_i + (dt/6)*(k1 + 2*k2 + 2*k3 + k4);
             end
             
@@ -422,3 +440,4 @@ fill(t_fill, [err_rms_ana + err_std_ana, fliplr(max(0, err_rms_ana - err_std_ana
 plot(data_true.t, err_rms_ana, 'g-', 'LineWidth', 2);
 legend('\pm 1 Std Dev', 'RMS Numerical Error', '\pm 1 Std Dev', 'RMS Analytical Error');
 title('Statistical Tracking Error Profile'); xlabel('Time (s)'); ylabel('Error (m)'); grid on;
+
