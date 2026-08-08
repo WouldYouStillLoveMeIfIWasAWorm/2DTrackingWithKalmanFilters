@@ -137,7 +137,7 @@ for iter = 1:num_seeds
         X_diff(4,:) = atan2(sin(X_diff(4,:)), cos(X_diff(4,:))); 
         
         % 3. MEASUREMENT PROJECTION
-        Z_sig = state_sig_pred([1:4], :);
+        Z_sig = state_sig_pred(1:4, :);
         z_pred = sum(Wm .* Z_sig, 2);
         Z_diff = Z_sig - z_pred;
         

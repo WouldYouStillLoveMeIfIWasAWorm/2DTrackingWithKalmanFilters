@@ -3,53 +3,18 @@ clear;
 close all;
 
 %% 0. Simulation Toggle
-use_trackpad = true; % Set to TRUE to draw, FALSE for realistic missile physics
 
 dt = 1e-2;
 q_meas = 0.3; % Sensor noise standard deviation
 
 %% 1. Setup Data (Realistic Simulator vs Trackpad)
-if use_trackpad
-    data_true = drawTrajectory();
-    data_true.t = data_true.t(8:end);
-    data_true.x = data_true.x(8:end);
-    data_true.y = data_true.y(8:end);
-    data_true = resampleTrajectory(data_true, dt);
-else
-    % --- REALISTIC MISSILE SIMULATOR ---
-    t_sim = 0:dt:10;
-    len_sim = length(t_sim);
-    x_true = zeros(1, len_sim);
-    y_true = zeros(1, len_sim);
-    
-    % Initial state: x=0, y=0, speed=100 m/s, heading=45 deg
-    v = 100; 
-    theta = pi/4; 
-    
-    for i = 2:len_sim
-        % Phase 1: 0-3s (Constant Velocity)
-        if t_sim(i) <= 3
-            omega = 0;
-            
-        % Phase 2: 3-6s (Aggressive 30 deg/sec Turn)
-        elseif t_sim(i) > 3 && t_sim(i) <= 6
-            omega = deg2rad(30); 
-            
-        % Phase 3: 6-10s (Accelerating out of turn)
-        else
-            omega = 0;
-            v = v + 20*dt; % Accelerate at 20 m/s^2
-        end
-        
-        % Kinematic integration
-        theta = theta + omega*dt;
-        x_true(i) = x_true(i-1) + v*cos(theta)*dt;
-        y_true(i) = y_true(i-1) + v*sin(theta)*dt;
-    end
-    data_true.t = t_sim;
-    data_true.x = x_true;
-    data_true.y = y_true;
-end
+
+data_true = drawTrajectory();
+data_true.t = data_true.t(8:end);
+data_true.x = data_true.x(8:end);
+data_true.y = data_true.y(8:end);
+data_true = resampleTrajectory(data_true, dt);
+
 
 len = length(data_true.t);
 measurements = [data_true.x; data_true.y] + q_meas*randn(2, len); 
